@@ -9,13 +9,13 @@
 
 set -euo pipefail
 
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../..}"
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 
 # Use the EXACT same reference index, gallery size and seed as the previous Max run.
 REFERENCE_INDEX="${1:?Usage: sbatch lavpr_mean_relevance.sbatch REFERENCE_INDEX [GALLERY_SIZE] [GALLERY_SEED]}"
 GALLERY_SIZE="${2:-20000}"
 GALLERY_SEED="${3:-42}"
-QUERIES="text_location_eval/deepstreetsearch_text_queries_v1.jsonl"
+QUERIES="evaluation/text_location_eval/deepstreetsearch_text_queries_v1.jsonl"
 
 [[ -f "$REFERENCE_INDEX" ]] || { echo "Missing source index: $REFERENCE_INDEX" >&2; exit 1; }
 [[ -f "$QUERIES" ]] || { echo "Missing queries: $QUERIES" >&2; exit 1; }
@@ -37,7 +37,7 @@ mkdir -p "$RUN_DIR"
 
 if [[ ! -s "$RETRIEVAL" ]]; then
     source external/LaVPR/.venv/bin/activate
-    python -m external_eval.lavpr retrieve \
+    python -m evaluation.external_eval.lavpr retrieve \
       --index "$INDEX" \
       --queries "$QUERIES" \
       --aggregation mean \
@@ -55,11 +55,11 @@ JUDGE_DIR="$RUN_DIR/judge-$RETRIEVAL_HASH"
 mkdir -p "$JUDGE_DIR"
 
 # Existing Qwen evaluator; if results are partial, it can retry unresolved judgments.
-python -m text_location_eval judge \
+python -m evaluation.text_location_eval judge \
   --retrieval "$RETRIEVAL" \
   --output "$JUDGE_DIR"
 
-python -m text_location_eval metrics \
+python -m evaluation.text_location_eval metrics \
   --retrieval "$RETRIEVAL" \
   --analysis "$JUDGE_DIR/query_analysis.jsonl" \
   --judgments "$JUDGE_DIR/judgments.jsonl" \

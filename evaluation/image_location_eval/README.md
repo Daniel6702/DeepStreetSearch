@@ -7,14 +7,14 @@ panorama crops through the checkpoint's configured mean/attention aggregation.
 From the repository root:
 
 ```bash
-python -m image_location_eval \
+python -m evaluation.image_location_eval \
   --checkpoint outputs/checkpoints/model.pt \
   --grid outputs/grids/world.aggrid \
   --num-images 2000 \
   --output outputs/eval/image_location_eval/model
 ```
 
-Or submit `sbatch image_location_eval/run.bash CHECKPOINT TEST_DATASET SPLIT NUM_IMAGES`.
+Or submit `sbatch evaluation/image_location_eval/run.bash CHECKPOINT TEST_DATASET SPLIT NUM_IMAGES`.
 The default `heldout` split **reconstructs the training sample** using the
 checkpoint's `dataset_fraction` and `seed`, excludes those panorama IDs, and
 selects a deterministic test subset. It works only for checkpoints trained on

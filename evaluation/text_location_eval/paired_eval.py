@@ -1,6 +1,6 @@
 """Objective text-to-image retrieval: a caption's source panorama is the positive.
 
-Usage: python -m text_location_eval.paired_eval --checkpoint ... --index ...
+Usage: python -m evaluation.text_location_eval.paired_eval --checkpoint ... --index ...
 This does not use Qwen, subjective judgments, or the geographic head.
 """
 
@@ -12,7 +12,7 @@ import random
 from pathlib import Path
 
 from config import DATASET_PATH, NUM_VIEWS, SIGLIP_MODEL
-from text_location_eval.common import write_json
+from evaluation.text_location_eval.common import write_json
 
 
 def select_records(records, metadata, config, count: int, seed: int,

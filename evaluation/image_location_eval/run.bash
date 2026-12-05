@@ -8,7 +8,7 @@
 #SBATCH --error=R-%x.%A.err
 
 set -euo pipefail
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../..}"
 source .venv/bin/activate
 
 CHECKPOINT="${1:-outputs/checkpoints/deepstreetsearch_E3.pt}"
@@ -21,7 +21,7 @@ NAME="$(basename "${CHECKPOINT%.pt}")"
 HASH="$(sha256sum -- "$CHECKPOINT" | cut -c1-12)"
 OUTPUT="outputs/eval/image_location_eval/${NAME}-${HASH}/${SPLIT}-${NUM_IMAGES}"
 
-python -m image_location_eval \
+python -m evaluation.image_location_eval \
     --checkpoint "$CHECKPOINT" \
     --grid "$GRID" \
     --dataset "$TEST_DATASET" \

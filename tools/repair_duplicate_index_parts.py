@@ -23,7 +23,7 @@ def repair_index(checkpoint: str, grid: str, dataset: str, model: str,
 
     from modules.dataset import PanoramaDataset
     from modules.inference import load_reference_index
-    from text_location_eval.indexing import expected_signature, _selected_keys
+    from evaluation.text_location_eval.indexing import expected_signature, _selected_keys
 
     output_path = Path(output)
     signature = expected_signature(SimpleNamespace(

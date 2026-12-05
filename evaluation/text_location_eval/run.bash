@@ -11,7 +11,7 @@ set -euo pipefail
 
 echo "Begin Setup"
 
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../..}"
 source .venv/bin/activate
 
 CHECKPOINT="${1:-outputs/checkpoints/deepstreetsearch_E6.pt}"
@@ -41,7 +41,7 @@ echo "Results: $RUN_DIR"
 echo "Begin Eval"
 
 # Create index of image embeddings (only needed once per checkpoint)
-python -m text_location_eval index \
+python -m evaluation.text_location_eval index \
   --checkpoint "$CHECKPOINT" \
   --grid "$GRID" \
   --num-images "$NUM_IMAGES" \
@@ -60,7 +60,7 @@ fi
 if [[ -f "$RUN_DIR/retrieval.json" ]]; then
     echo "Existing retrieval found. Skipping retrieval."
 else
-    python -m text_location_eval retrieve \
+    python -m evaluation.text_location_eval retrieve \
       --checkpoint "$CHECKPOINT" \
       --grid "$GRID" \
       --num-images "$NUM_IMAGES" \
@@ -79,12 +79,12 @@ mkdir -p "$JUDGE_DIR"
 echo "Judge results: $JUDGE_DIR"
 
 # Evaluate retrieved locations using Qwen (resumes existing judgments)
-python -m text_location_eval judge \
+python -m evaluation.text_location_eval judge \
   --retrieval "$RUN_DIR/retrieval.json" \
   --output "$JUDGE_DIR"
 
 # Calculate evaluation metrics
-python -m text_location_eval metrics \
+python -m evaluation.text_location_eval metrics \
   --retrieval "$RUN_DIR/retrieval.json" \
   --analysis "$JUDGE_DIR/query_analysis.jsonl" \
   --judgments "$JUDGE_DIR/judgments.jsonl" \

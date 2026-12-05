@@ -27,10 +27,9 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection, PolyCollection
-from matplotlib.colors import TwoSlopeNorm
+from matplotlib.colors import Normalize, TwoSlopeNorm
 
 from tools.plot_dataset_density import land_geometry
-from matplotlib.colors import Normalize
 
 
 def choose_hex_grid(num_locations: int) -> int:

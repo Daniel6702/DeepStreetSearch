@@ -1,4 +1,7 @@
+import argparse
 from pathlib import Path
+
+from config import DATASET_PATH
 import pandas as pd
 import reverse_geocoder as rg
 import pycountry
@@ -24,8 +27,13 @@ def cc_to_continent(cc_code):
         return "Unknown"
 
 def main():
-    SCRIPT_DIR = Path(__file__).resolve().parent
-    csv_path = "/home/austen/Street-View-Harvester/datasets/world/metadata_full.csv"
+    parser = argparse.ArgumentParser(description="Generate geographic context for panorama descriptions")
+    parser.add_argument("--dataset", type=Path, default=Path(DATASET_PATH) / "world")
+    parser.add_argument("--input", type=Path, help="Override metadata_full.csv")
+    parser.add_argument("--output", type=Path, help="Override metadata_geocoded.csv")
+    args = parser.parse_args()
+    csv_path = args.input or args.dataset / "metadata_full.csv"
+    output_path = args.output or args.dataset / "metadata_geocoded.csv"
 
     df = pd.read_csv(
         csv_path,
@@ -33,14 +41,15 @@ def main():
     )
 
     df = df.dropna(subset=["pano_lat", "pano_lon"])
-    df = df[df["pano_lat"].between(-90, 90) & df["pano_lon"].between(-180, 180)]
+    df = df[df["pano_lat"].between(-90, 90) & df["pano_lon"].between(-180, 180)].reset_index(drop=True)
+    if df.empty:
+        raise ValueError(f"No valid coordinates in {csv_path}")
 
     coords = list(zip(df["pano_lat"], df["pano_lon"]))
     results = rg.search(coords)
 
     geo_df = pd.DataFrame(results)
     df["admin1"] = geo_df["admin1"]
-    #df["country_code"] = geo_df["cc"]
 
     # Country name and continent (cached lookups for speed)
     unique_ccs = geo_df["cc"].unique()
@@ -57,12 +66,10 @@ def main():
 
 
 
-    # Drop raw coordinates now that geocoding is done
-    df = df.drop(columns=["pano_lat", "pano_lon"])
-    # Uncomment only if you're sure you don't need to link back to images:
-    df = df.drop(columns=["image_path"])
-
-    df.to_csv("/home/austen/Street-View-Harvester/datasets/world/metadata_geocoded.csv")
+    # Keep panorama IDs and generated geographic context.
+    df = df.drop(columns=["pano_lat", "pano_lon", "image_path"])
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(output_path, index=False)
     print(f"Done. Processed {len(df)} rows.")
 
 if __name__ == "__main__":

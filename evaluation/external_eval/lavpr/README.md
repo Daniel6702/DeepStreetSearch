@@ -8,7 +8,7 @@ separately because DeepStreetSearch's embeddings are incompatible.
 ## Prerequisites
 
 - `external/LaVPR` checked out, with `checkpoints/blip_lora_all_r64/adapter_model.safetensors`.
-- DeepStreetSearch's normal Python `.venv` plus `peft` (`python -m pip install peft`).
+- DeepStreetSearch's normal Python `.venv` for judging, and `external/LaVPR/.venv` with LaVPR's dependencies (including `peft`, `torchvision`, and Pillow) for indexing/retrieval. The LaVPR environment also needs the common dependencies used by the adapter, such as PyTorch, NumPy and tqdm.
 - A completed DeepStreetSearch panorama index (`outputs/indexes/*.pt`) and its
   original image shards accessible at their saved `record['shard']` paths.
 - The BLIP base model `Salesforce/blip-itm-base-coco` must be downloadable/cached.
@@ -19,7 +19,7 @@ Neither the MSLS nor GSV-Cities datasets are needed.
 
 ```bash
 source .venv/bin/activate
-sbatch external_eval/lavpr/run.bash outputs/indexes/base_index.pt 20000 42 max
+sbatch evaluation/external_eval/lavpr/run.bash outputs/indexes/base_index.pt 20000 42 max
 ```
 
 Replace `base_index.pt` with **the same index used in the DeepStreetSearch
@@ -29,7 +29,7 @@ aggregation; `max` is the default. The first step can take a while; it saves
 resumable 256-panorama parts, and reuses the finished index on subsequent runs.
 
 The run calls LaVPR `index` and `retrieve`, then the unchanged
-`python -m text_location_eval judge` and `metrics` commands. Results are under
+`python -m evaluation.text_location_eval judge` and `metrics` commands. Results are under
 `outputs/eval/lavpr/`.
 
 The adapter reproduces LaVPR's **cross-modal BLIP + LoRA** embedding path and

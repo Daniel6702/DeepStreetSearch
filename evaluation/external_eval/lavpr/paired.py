@@ -12,8 +12,8 @@ import csv
 import json
 from pathlib import Path
 
-from text_location_eval.common import file_sha256, write_json
-from text_location_eval.paired_eval import summarize_rows
+from evaluation.text_location_eval.common import file_sha256, write_json
+from evaluation.text_location_eval.paired_eval import summarize_rows
 
 from .__main__ import rank_queries
 from .model import encode_texts, load_model

@@ -8,12 +8,12 @@
 #SBATCH --error=R-%x.%A.err
 
 set -euo pipefail
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../..}"
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 source external/LaVPR/.venv/bin/activate
 
 # Reuse an existing DeepStreetSearch paired_eval run (summary.json + queries.csv).
 # Its reference index identifies the FULL gallery; do not sample a smaller one.
-PAIRED_DIR="$(realpath "${1:?Usage: sbatch external_eval/lavpr/run_paired.bash PAIRED_RESULTS_DIR [mean|max]}")"
+PAIRED_DIR="$(realpath "${1:?Usage: sbatch evaluation/external_eval/lavpr/run_paired.bash PAIRED_RESULTS_DIR [mean|max]}")"
 [[ -s "$PAIRED_DIR/summary.json" && -s "$PAIRED_DIR/queries.csv" ]] || {
   echo "Expected summary.json and queries.csv in $PAIRED_DIR" >&2
   exit 1
@@ -49,7 +49,7 @@ PAIRS_HASH="$(sha256sum "$PAIRED_DIR/queries.csv" | cut -c1-12)"
 RUN_DIR="outputs/eval/lavpr/paired/${SOURCE_NAME}-${SOURCE_HASH}/${PAIRS_HASH}/${AGGREGATION}"
 mkdir -p "$(dirname "$INDEX")" "$RUN_DIR"
 
-python -m external_eval.lavpr index \
+python -m evaluation.external_eval.lavpr index \
   --reference-index "$REFERENCE_INDEX" \
   --gallery-size "$GALLERY_SIZE" \
   --gallery-seed "$GALLERY_SEED" \
@@ -57,7 +57,7 @@ python -m external_eval.lavpr index \
   --save-every 256 \
   --output "$INDEX"
 
-python -m external_eval.lavpr.paired \
+python -m evaluation.external_eval.lavpr.paired \
   --source-dir "$PAIRED_DIR" \
   --index "$INDEX" \
   --aggregation "$AGGREGATION" \

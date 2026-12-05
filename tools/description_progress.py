@@ -25,7 +25,7 @@ def parse_args() -> argparse.Namespace:
         type=int,
         nargs="+",
         default=[3, 4],
-        help="Prompt numbers being generated. Default: 1 2",
+        help="Prompt numbers being generated. Default: 3 4",
     )
     parser.add_argument(
         "--interval",

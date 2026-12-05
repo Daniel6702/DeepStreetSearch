@@ -1,8 +1,8 @@
 """LaVPR on the exact DeepStreetSearch gallery and text relevance benchmark.
 
 Usage:
-  python -m external_eval.lavpr index --reference-index ... --output ...
-  python -m external_eval.lavpr retrieve --index ... --output ...
+  python -m evaluation.external_eval.lavpr index --reference-index ... --output ...
+  python -m evaluation.external_eval.lavpr retrieve --index ... --output ...
 
 The existing text_location_eval retrieve/judge/metrics implementation is unchanged.
 """
@@ -18,11 +18,11 @@ from .model import BASE_MODEL
 
 
 DEFAULT_LAVPR = "external/LaVPR"
-DEFAULT_QUERIES = "text_location_eval/deepstreetsearch_text_queries_v1.jsonl"
+DEFAULT_QUERIES = "evaluation/text_location_eval/deepstreetsearch_text_queries_v1.jsonl"
 
 
 def _signature(args, source_index: dict) -> dict:
-    from text_location_eval.common import file_sha256
+    from evaluation.text_location_eval.common import file_sha256
 
     adapter = Path(args.adapter).resolve()
     weights = adapter / "adapter_model.safetensors"
@@ -77,7 +77,7 @@ def index_gallery(args) -> None:
 
     from importlib.util import module_from_spec, spec_from_file_location
 
-    shards_path = Path(__file__).resolve().parents[2] / "modules/dataset/shards.py"
+    shards_path = Path(__file__).resolve().parents[3] / "modules/dataset/shards.py"
     spec = spec_from_file_location("lavpr_shards", shards_path)
     shards = module_from_spec(spec)
     spec.loader.exec_module(shards)
@@ -227,8 +227,8 @@ def rank_queries(query_vectors, gallery_vectors, top_k: int, aggregation: str,
 def retrieve(args) -> None:
     import torch
 
-    from text_location_eval.common import file_sha256, load_queries, write_json
-    from text_location_eval.retrieval import random_gallery_controls
+    from evaluation.text_location_eval.common import file_sha256, load_queries, write_json
+    from evaluation.text_location_eval.retrieval import random_gallery_controls
     from .model import encode_texts, load_model
 
     index = torch.load(args.index, map_location="cpu", weights_only=True)

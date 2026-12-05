@@ -5,7 +5,6 @@ Pillow
 tqdm
 matplotlib
 vllm
-webdataset
 jupyter
 ipykernel
 ipywidgets
@@ -14,4 +13,8 @@ pandas
 pycountry
 pycountry-convert
 reverse_geocoder
+pyproj
+shapely>=2
+geopandas
+pytest
 -e ./modules/adaptive-geogrid

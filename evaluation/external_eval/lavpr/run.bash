@@ -9,7 +9,7 @@
 
 set -euo pipefail
 
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../..}"
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 source external/LaVPR/.venv/bin/activate
 
 # Pass the SAME source index, gallery size, and seed used for DeepStreetSearch.
@@ -17,7 +17,7 @@ REFERENCE_INDEX="${1:-outputs/indexes/base_index.pt}"
 GALLERY_SIZE="${2:-20000}"
 GALLERY_SEED="${3:-42}"
 AGGREGATION="${4:-max}"
-QUERIES="text_location_eval/deepstreetsearch_text_queries_v1.jsonl"
+QUERIES="evaluation/text_location_eval/deepstreetsearch_text_queries_v1.jsonl"
 
 SOURCE_NAME="$(basename "$REFERENCE_INDEX" .pt)"
 SOURCE_HASH="$(sha256sum "$REFERENCE_INDEX" | cut -c1-12)"
@@ -26,7 +26,7 @@ RUN_DIR="outputs/eval/lavpr/${SOURCE_NAME}-${SOURCE_HASH}/gallery-${GALLERY_SIZE
 
 mkdir -p "$(dirname "$INDEX")" "$RUN_DIR"
 
-python -m external_eval.lavpr index \
+python -m evaluation.external_eval.lavpr index \
   --reference-index "$REFERENCE_INDEX" \
   --gallery-size "$GALLERY_SIZE" \
   --gallery-seed "$GALLERY_SEED" \
@@ -34,7 +34,7 @@ python -m external_eval.lavpr index \
   --save-every 256 \
   --output "$INDEX"
 
-python -m external_eval.lavpr retrieve \
+python -m evaluation.external_eval.lavpr retrieve \
   --index "$INDEX" \
   --queries "$QUERIES" \
   --aggregation "$AGGREGATION" \
@@ -49,11 +49,11 @@ RETRIEVAL_HASH="$(sha256sum "$RUN_DIR/retrieval.json" | cut -c1-12)"
 JUDGE_DIR="$RUN_DIR/judge-$RETRIEVAL_HASH"
 mkdir -p "$JUDGE_DIR"
 
-python -m text_location_eval judge \
+python -m evaluation.text_location_eval judge \
   --retrieval "$RUN_DIR/retrieval.json" \
   --output "$JUDGE_DIR"
 
-python -m text_location_eval metrics \
+python -m evaluation.text_location_eval metrics \
   --retrieval "$RUN_DIR/retrieval.json" \
   --analysis "$JUDGE_DIR/query_analysis.jsonl" \
   --judgments "$JUDGE_DIR/judgments.jsonl" \

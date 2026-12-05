@@ -1,6 +1,6 @@
 """Keep scientific results on stdout; send routine progress and library logs to stderr.
 
-Use from a Slurm script via `source experiments/clean_slurm_output.bash`.
+Pipe command stdout through `python -m tools.clean_slurm_output` from the repository root.
 Everything excluded from .out is still available in Slurm's .err file.
 """
 

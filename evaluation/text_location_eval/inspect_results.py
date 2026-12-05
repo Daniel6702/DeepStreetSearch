@@ -14,12 +14,12 @@ import zipfile
 from pathlib import Path
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def find_run_dir(run_dir: str | Path | None) -> Path:
     if run_dir is None:
-        candidates = list((PROJECT_ROOT / "outputs/eval/text_location_eval").glob("*/retrieval.json"))
+        candidates = list((PROJECT_ROOT / "outputs/eval/text_location_eval").rglob("retrieval.json"))
         if not candidates:
             raise FileNotFoundError("No retrieval.json found. Set RUN_DIR to your evaluation output folder.")
         return max(candidates, key=lambda path: path.stat().st_mtime).parent

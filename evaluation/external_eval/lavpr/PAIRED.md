@@ -1,14 +1,14 @@
 # LaVPR paired recall (same gallery and captions as DeepStreetSearch)
 
 Start from a completed **DeepStreetSearch paired evaluation** produced by
-`python -m text_location_eval.paired_eval`. Its output directory must contain
+`python -m evaluation.text_location_eval.paired_eval`. Its output directory must contain
 `summary.json` and `queries.csv`. The latter already records each source panorama
 ID and its original description(s), so we do not re-sample prompts or ground truth.
 
 From the DeepStreetSearch repository root:
 
 ```bash
-sbatch external_eval/lavpr/run_paired.bash PATH/TO/EXISTING/PAIRED_RESULTS_DIR max
+sbatch evaluation/external_eval/lavpr/run_paired.bash PATH/TO/EXISTING/PAIRED_RESULTS_DIR max
 ```
 
 The last argument is optional: if omitted, the script uses the original paired

@@ -1,6 +1,6 @@
 """Reusable text/image-to-location inference against a saved panorama index.
 
-The index is built separately (currently by text_location_eval.indexing). Nothing
+The index is built separately (currently by evaluation.text_location_eval.indexing). Nothing
 in this module depends on evaluation queries, judges, or ground-truth metrics.
 """
 

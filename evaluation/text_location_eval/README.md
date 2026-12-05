@@ -1,42 +1,42 @@
 # Text-to-location evaluation (independent development framework)
 
-This package does **not** import or modify `eval.py` or `evaluation/`. It evaluates
-free-form text queries against a fixed, georeferenced Street View panorama gallery.
-The first version supports only the trained DeepStreetSearch checkpoint (no other
-model comparison). Its 100 engineered queries have no single correct GPS location.
+This package evaluates free-form text queries against a georeferenced Street
+View panorama gallery. The 100 engineered queries have no single correct GPS
+location. Both DeepStreetSearch and the separate LaVPR adapter use this relevance
+judging and metric pipeline.
 
-## Run on the GPU24 cluster
+## Run on the cluster
 
 From the project root, after training has produced the checkpoint:
 
 ```bash
-sbatch text_location_eval/run.bash
+sbatch evaluation/text_location_eval/run.bash
 ```
 
 The job runs **four separate processes**, releasing SigLIP before starting Qwen3-VL:
 
 ```bash
-python -m text_location_eval index --checkpoint checkpoints/deepstreetsearchFULL.pt --num-images 5000
-python -m text_location_eval retrieve --checkpoint checkpoints/deepstreetsearchFULL.pt --num-images 5000
-python -m text_location_eval judge
-python -m text_location_eval metrics
+python -m evaluation.text_location_eval index --checkpoint checkpoints/deepstreetsearchFULL.pt --num-images 5000
+python -m evaluation.text_location_eval retrieve --checkpoint checkpoints/deepstreetsearchFULL.pt --num-images 5000
+python -m evaluation.text_location_eval judge
+python -m evaluation.text_location_eval metrics
 ```
 
-Optional script arguments: `sbatch text_location_eval/run.bash CHECKPOINT NUM_IMAGES RUN_DIR`.
-By default, the run directory includes the checkpoint filename and a short
-SHA-256 hash of its **contents** (for example,
-`outputs/eval/text_location_eval/deepstreetsearchFULL-a1b2c3d4e5f6/`). Repeating
-a run with unchanged weights reuses the index; replacing the weights produces
-a new directory automatically. Passing `RUN_DIR` overrides this default.
+Optional script arguments: `sbatch evaluation/text_location_eval/run.bash CHECKPOINT NUM_IMAGES GALLERY_SIZE GALLERY_SEED`.
+The script defaults to a 20,000-panorama index and gallery, with seed 42.
+The run directory includes the checkpoint filename, a short content hash, index
+size, gallery size, and gallery seed. The index is cached under `outputs/indexes/`;
+its signature is checked against the selected checkpoint, grid, dataset and size.
+Use a separate index path (via the individual commands) when changing those settings.
 The dataset path comes from `config.DATASET_PATH` and defaults to `<DATASET_PATH>/world`.
 Override it with `--dataset` on the `index` and `retrieve` commands if needed.
 For a quick smoke test, use `retrieve --limit-queries 3` and **a separate output
-directory** for the retrieval and judge results. Run `python -m text_location_eval
+directory** for the retrieval and judge results. Run `python -m evaluation.text_location_eval
 <command> --help` for additional controls.
 
 ## What each stage does
 
-1. **index**: reproducibly samples panorama IDs (`--seed 42`) from the *training*
+1. **index**: reproducibly samples panorama IDs (`--seed 42`) from the specified
    dataset; splits each panorama into six crops using the existing project code;
    encodes all views with the selected checkpoint. Caches half-precision crop
    embeddings, geographic coordinates, source archive paths, and SHA-256
@@ -50,8 +50,9 @@ directory** for the retrieval and judge results. Run `python -m text_location_ev
    Parts are retained for recovery and temporarily use additional disk space.
    `--rebuild` intentionally discards saved parts and starts again.
 2. **retrieve**: embeds all 100 text-only queries, returns the top ten locations
-   using cosine similarity to the L2-normalized mean of the six crop features
-   (or `--aggregation max` for best-matching view), and samples five random
+   using mean or max similarity over the indexed vectors. Semantic-token and
+   cross-view checkpoints also support score mixing; see `retrieve --help`.
+   It samples five random
    control panoramas per query. It flags queries truncated by the text tokenizer.
 3. **judge**: builds six-view contact sheets only for retrieved/control images.
    Qwen3-VL first identifies relevant categories using **only the query**;
@@ -69,7 +70,7 @@ directory** for the retrieval and judge results. Run `python -m text_location_ev
 Results are written to the checkpoint-specific run directory by default
 (the individual Python commands above still default to `outputs/eval/text_location_eval/dev/`):
 
-- `reference.pt` — checkpoint-specific image index
+- Reference index (`reference.pt` for the individual CLI defaults, or the script's index under `outputs/indexes/`)
 - `retrieval.json` — prompts, candidate locations, similarities, control IDs
 - `query_analysis.jsonl` — category relevance and weights for each query
 - `judgments.jsonl` — one row per evaluated text/panorama pair
@@ -99,8 +100,8 @@ Results are written to the checkpoint-specific run directory by default
   use only complete queries; the summary reports judgment coverage and a
   partial status rather than inventing zero scores for missing judgments.
 
-Focused tests (no models, data, or GPU required):
+Focused CPU tests (from the repository root):
 
 ```bash
-python -m unittest discover -s text_location_eval/tests -v
+python -m pytest tools/test_query_heatmap.py tools/test_build_mixed_eval_gallery.py
 ```

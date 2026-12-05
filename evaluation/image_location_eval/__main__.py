@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from image_location_eval.metrics import calculate_metrics
+from evaluation.image_location_eval.metrics import calculate_metrics
 
 
 def parse_args():
@@ -90,6 +90,7 @@ def grid_coordinates(grid):
 
 
 def main():
+    args = parse_args()
     import torch
     from tqdm import tqdm
     from transformers import AutoProcessor
@@ -101,7 +102,6 @@ def main():
     from modules.dataset.shards import image_key
     from modules.model import GeoSearchModel, model_architecture_kwargs
 
-    args = parse_args()
     checkpoint_path = Path(args.checkpoint)
     digest = hashlib.sha256()
     with checkpoint_path.open("rb") as handle:

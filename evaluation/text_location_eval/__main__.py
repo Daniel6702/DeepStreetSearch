@@ -1,4 +1,4 @@
-"""Run as: python -m text_location_eval {index,retrieve,judge,metrics}."""
+"""Run as: python -m evaluation.text_location_eval {index,retrieve,judge,metrics}."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from config import DATASET_PATH, MODEL, SIGLIP_MODEL
 
 
 RUN = "outputs/eval/text_location_eval/dev"
-QUERIES = "text_location_eval/deepstreetsearch_text_queries_v1.jsonl"
+QUERIES = "evaluation/text_location_eval/deepstreetsearch_text_queries_v1.jsonl"
 
 
 def make_parser() -> argparse.ArgumentParser:
