@@ -135,7 +135,7 @@ def calculate_metrics(retrieval: dict, analyses: dict, judgments: dict) -> dict:
         "per_category": categories,
         "limitations": [
             "Incomplete queries are excluded from metric averages, never treated as zero relevance.",
-            "Development data: the reference gallery is sampled from the training set.",
+            "Gallery composition depends on the prepared dataset used for indexing.",
             "The prompts are synthetic and the judgments are produced by a VLM, not ground truth.",
             "nDCG@10 is normalized against the judged candidate pool only (retrievals plus random controls).",
             "nDCG measures ranking, not absolute quality; report P@K and category scores alongside it.",

@@ -1,6 +1,6 @@
 """Objective text-to-image retrieval: a caption's source panorama is the positive.
 
-Usage: python -m text_location_eval.paired_eval --checkpoint ... --index ...
+Usage: python -m evaluation.text_location_eval.paired_eval --checkpoint ... --index ...
 This does not use Qwen, subjective judgments, or the geographic head.
 """
 
@@ -12,63 +12,21 @@ import random
 from pathlib import Path
 
 from config import DATASET_PATH, NUM_VIEWS, SIGLIP_MODEL
-from text_location_eval.common import write_json
+from .common import write_json
 
 
-def select_records(records, metadata, config, count: int, seed: int,
-                   split_mode: str = "auto", external_train_ids=None):
-    """Choose gallery positives, preferring held-out IDs when the index contains any.
-
-    The index builder and training sampler may share a seed. In that case the
-    entire smaller index can be a subset of the training IDs, so held-out
-    evaluation is impossible *with this index*. Auto mode reports the fallback
-    to in-sample evaluation instead of crashing after an expensive index run.
-    """
-    if split_mode not in {"auto", "heldout", "in_sample", "external"}:
-        raise ValueError(f"Unknown split mode: {split_mode}")
-
-    fraction, train_seed = config.get("dataset_fraction"), config.get("seed")
-    matched = sorted(
-        (record for record in records if record["image_id"] in metadata),
-        key=lambda record: record["image_id"],
-    )
-    if not matched:
-        raise ValueError("No gallery panoramas have matching evaluation metadata; check --dataset")
-
-    if split_mode == "external":
-        if external_train_ids is None:
-            raise ValueError("External evaluation requires training panorama IDs")
-        overlap = set(metadata).intersection(external_train_ids)
-        if overlap:
-            raise ValueError(f"External test dataset overlaps training by {len(overlap)} panorama IDs")
-        available, split = matched, "external"
-    elif fraction is not None and train_seed is not None and 0 < float(fraction) < 1:
-        training_count = max(1, int(len(metadata) * float(fraction)))
-        training_ids = set(random.Random(int(train_seed)).sample(list(metadata), training_count))
-        heldout = [record for record in matched if record["image_id"] not in training_ids]
-        in_sample = [record for record in matched if record["image_id"] in training_ids]
-    else:
-        heldout, in_sample = [], matched
-
-    if split_mode == "external":
-        pass  # Already validated against the separate training dataset.
-    elif split_mode == "heldout":
-        available, split = heldout, "heldout"
-    elif split_mode == "in_sample":
-        available, split = in_sample, "in_sample"
-    elif heldout:
-        available, split = heldout, "heldout"
-    else:
-        available, split = in_sample, "in_sample"
-        print("WARNING: No held-out panoramas in this index; evaluating in-sample. "
-              "For a held-out paired evaluation, build an index using a different sampling seed.")
-
+def select_records(records, metadata, count: int, seed: int, train_ids):
+    """Select only held-out positives, including from a mixed gallery."""
+    overlap = set(metadata).intersection(train_ids)
+    if overlap:
+        raise ValueError(f"Test and training datasets overlap by {len(overlap)} panorama IDs")
+    available = sorted((row for row in records if row["image_id"] in metadata),
+                       key=lambda row: row["image_id"])
     if not available:
-        raise ValueError(f"No {split} panoramas available in the index")
+        raise ValueError("No held-out panorama IDs are present in the gallery")
     if count and count < len(available):
-        positions = sorted(random.Random(seed).sample(range(len(available)), count))
-        available = [available[position] for position in positions]
-    return available, split
+        available = random.Random(seed).sample(available, count)
+    return available
 
 
 def summarize_rows(rows, max_k: int):
@@ -98,13 +56,21 @@ def load_captions(selected, metadata, descriptions: Path, prompt_indices, seed: 
         for record in selected:
             panoid = metadata[record["image_id"]].get("panoid") or record["image_id"]
             crop = rng.randrange(NUM_VIEWS)
-            database = (descriptions if descriptions.is_file()
-                        else descriptions / (Path(record["shard"]).name + ".sqlite"))
+            if descriptions.is_file():
+                database = descriptions
+            else:
+                shard = Path(record["shard"])
+                database = descriptions / (shard.name + ".sqlite")
+                if not database.is_file():
+                    # Mixed galleries rename shard symlinks (shard_test_*.zip or
+                    # shard_train_*.zip), but description databases retain the
+                    # original archive name (shard_*.zip.sqlite).
+                    database = descriptions / (shard.resolve().name + ".sqlite")
             if not database.is_file():
                 missing += 1
                 continue
             if database not in stores:
-                stores[database] = DescriptionStore(database, read_only=True)
+                stores[database] = DescriptionStore(database)
             captions = stores[database].get_all(panoid, crop)
             for prompt in prompt_indices:
                 caption = captions.get(prompt - 1)
@@ -130,50 +96,34 @@ def main():
     parser.add_argument("--index", required=True)
     parser.add_argument("--grid", default="outputs/grids/world.aggrid")
     parser.add_argument("--dataset", default=f"{DATASET_PATH}/world")
-    parser.add_argument("--train-dataset", default=None,
-                        help="Required with --split external; verifies the datasets share no panorama IDs")
+    parser.add_argument("--train-dataset", required=True,
+                        help="Verify the training and test datasets share no panorama IDs")
     parser.add_argument("--descriptions", default=None)
-    parser.add_argument("--model", default=SIGLIP_MODEL)
+    parser.set_defaults(model=SIGLIP_MODEL)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--num-panoramas", type=int, default=250,
                         help="Number of source panoramas sampled from the index (0 = all)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--positive-ids", default=None,
                         help="Optional newline-delimited panorama IDs for identical paired queries across galleries")
-    parser.add_argument("--split", choices=("auto", "heldout", "in_sample", "external"), default="auto",
-                        help="auto: prefer held-out and warn if only in-sample is possible")
-    parser.add_argument("--prompts", type=int, nargs="+", choices=(1, 2, 3, 4), default=(1, 2, 3, 4))
-    parser.add_argument("--aggregation", choices=("mean", "max"), default="mean")
-    parser.add_argument("--context-mix", type=float, default=1.0)
-    parser.add_argument("--semantic-view-mode", choices=("all", "crops", "tokens"), default="all")
-    parser.add_argument("--semantic-token-mix", type=float, default=None,
-                        help="Blend separate crop and semantic-token retrieval scores (0=crops, 1=tokens)")
+    parser.add_argument("--aggregation", choices=("mean", "max", "weighted_max"), default="weighted_max")
+    parser.add_argument("--semantic-token-mix", type=float, default=0.3,
+                        help="Blend separate crop and semantic-token retrieval scores (Weighted Max semantic-token contribution)")
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     if (args.num_panoramas < 0 or args.seed < 0 or args.top_k < 1
-            or not 0 <= args.context_mix <= 1
-            or (args.semantic_token_mix is not None and not 0 <= args.semantic_token_mix <= 1)):
+            or not 0 < args.semantic_token_mix < 1):
         parser.error("Counts and seed must be nonnegative, and --top-k must be positive")
-    if args.split == "external" and not args.train_dataset:
-        parser.error("--split external requires --train-dataset")
-
-    import torch
 
     from modules.dataset import PanoramaDataset
     from modules.inference import GeoSearchInference, load_reference_index
 
-    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-    config = checkpoint.get("run_config") or {}
-    del checkpoint
-
     index = load_reference_index(args.index)
     metadata = PanoramaDataset.load_metadata(args.dataset)
-    external_train_ids = None
-    if args.split == "external":
-        if Path(args.dataset).resolve() == Path(args.train_dataset).resolve():
-            parser.error("--dataset and --train-dataset must differ for external evaluation")
-        external_train_ids = set(PanoramaDataset.load_metadata(args.train_dataset))
+    if Path(args.dataset).resolve() == Path(args.train_dataset).resolve():
+        parser.error("Training and test datasets must differ")
+    train_ids = set(PanoramaDataset.load_metadata(args.train_dataset))
     records = index["records"]
     count = args.num_panoramas
     if args.positive_ids:
@@ -186,19 +136,15 @@ def main():
         if len(records) != len(requested):
             raise ValueError("Some requested paired positives are missing from the gallery index")
         count = 0  # Select exactly these positives, without resampling.
-    selected, split = select_records(records, metadata, config,
-                                     count, args.seed, args.split, external_train_ids)
-    if split == "in_sample":
-        print("WARNING: This checkpoint has no identifiable held-out set. Results may be in-sample.")
+    selected = select_records(records, metadata, count, args.seed, train_ids)
+    split = "external"
     descriptions = Path(args.descriptions) if args.descriptions else Path(args.dataset) / "descriptions"
-    caption_rows = load_captions(selected, metadata, descriptions, args.prompts, args.seed)
+    caption_rows = load_captions(selected, metadata, descriptions, (1, 2, 3, 4), args.seed)
     del index, metadata
 
     searcher = GeoSearchInference(
         checkpoint=args.checkpoint, index=args.index, grid=args.grid,
         model_name=args.model, device=args.device, aggregation=args.aggregation,
-        context_mix=args.context_mix,
-        semantic_view_mode=args.semantic_view_mode,
         semantic_token_mix=args.semantic_token_mix,
     )
     k = min(args.top_k, searcher.gallery_count)
@@ -216,8 +162,6 @@ def main():
         "checkpoint": args.checkpoint, "index": args.index, "split": split,
         "num_panoramas": len(selected), "gallery_size": searcher.gallery_count,
         "aggregation": args.aggregation, "seed": args.seed, "top_k": k,
-        "context_mix": args.context_mix,
-        "semantic_view_mode": args.semantic_view_mode,
         "semantic_token_mix": args.semantic_token_mix,
         **summarize_rows(results, k),
     }

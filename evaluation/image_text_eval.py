@@ -17,12 +17,9 @@ from evaluation.inference import load_model, encode_text
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--descriptions", default="results/descriptions.jsonl")
-    p.add_argument("--checkpoint", default=None,
-                   help="Trained checkpoint. Leave out for the untrained baseline")
-    p.add_argument("--label", default=None,
-                   help="Name for this run (default: 'trained' if --checkpoint given, else 'untrained')")
+    p.add_argument("--checkpoint", required=True)
     p.add_argument("--grid", default="outputs/grids/world.aggrid")
-    p.add_argument("--model", default=SIGLIP_MODEL)
+    p.set_defaults(model=SIGLIP_MODEL)
     p.add_argument("--output", default="results/alignment")
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--workers", type=int, default=8)
@@ -103,7 +100,7 @@ def main():
     device = torch.device(args.device)
     out_dir = Path(args.output)
     out_dir.mkdir(parents=True, exist_ok=True)
-    label = args.label or ("trained" if args.checkpoint else "untrained")
+    label = "trained"
 
     records = []
     with open(args.descriptions, encoding="utf-8") as f:
@@ -131,17 +128,6 @@ def main():
     print(f"\n{label}:")
     for k, v in result.items():
         print(f"  {k:<22}{v:.4f}" if isinstance(v, float) else f"  {k:<22}{v}")
-
-    base, trained = out_dir / "untrained.json", out_dir / "trained.json"
-    if base.exists() and trained.exists():
-        a, b = json.load(open(base)), json.load(open(trained))
-        print(f"\n{'metric':<22}{'untrained':>12}{'trained':>12}")
-        for k in a:
-            if isinstance(a[k], float):
-                print(f"{k:<22}{a[k]:>12.4f}{b[k]:>12.4f}")
-    else:
-        print("\n(Run again with --checkpoint to get the trained comparison.)")
-
 
 if __name__ == "__main__":
     main()

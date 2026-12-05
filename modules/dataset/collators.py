@@ -47,15 +47,9 @@ class TrainingBatchCollator:
         self,
         model_name: str,
         descriptions: str | Path,
-        prompt_indices: list[int] | None = None,
-        description_mode: str = "all",
     ):
         self.model_name = model_name
         self.descriptions = Path(descriptions)
-        if description_mode not in ("all", "random"):
-            raise ValueError("description_mode must be 'all' or 'random'")
-        self.prompt_indices = prompt_indices
-        self.description_mode = description_mode
         self.processor = None
         self.stores: dict[Path, DescriptionStore] = {}
 
@@ -78,7 +72,7 @@ class TrainingBatchCollator:
         if store is None:
             if not path.exists():
                 raise FileNotFoundError(f"Description database not found: {path}")
-            store = DescriptionStore(path, read_only=True)
+            store = DescriptionStore(path)
             self.stores[path] = store
         return store
 
@@ -100,20 +94,18 @@ class TrainingBatchCollator:
             by_database.setdefault(database_path, []).extend(keys)
             ordered_keys.extend(keys)
 
-        prompt_indices = self.prompt_indices if self.prompt_indices is not None else [0, 1, 2, 3]
         loaded: dict[tuple[str, int], list[str]] = {}
 
         for database_path, crop_keys in by_database.items():
             store = self._get_store(database_path)
-            loaded.update(store.get_many(crop_keys, prompt_indices))
+            loaded.update(store.get_many(crop_keys))
 
         descriptions = []
         positive_image_indices = []
 
         for image_index, key in enumerate(ordered_keys):
             crop_descriptions = loaded[key]
-            if self.description_mode == "random":
-                crop_descriptions = [random.choice(crop_descriptions)]
+            crop_descriptions = [random.choice(crop_descriptions)]
             descriptions.extend(crop_descriptions)
             positive_image_indices.extend([image_index] * len(crop_descriptions))
 

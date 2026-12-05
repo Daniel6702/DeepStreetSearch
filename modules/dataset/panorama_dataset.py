@@ -24,46 +24,47 @@ class PanoramaDataset(IterableDataset):
         dataset_root: str | Path,
         shuffle: bool = True,
         shuffle_buffer: int = 2000,
-        exclude_columns: list[str] | None = None,
         metadata: dict[str, dict[str, str]] | None = None,
-        shards: list[str | Path] | None = None,
         grid: AdaptiveGeoGrid | None = None,
         hierarchy_cache: str | Path | None = None,
-        fraction: float = 1.0,
-        seed: int | None = None,
+        seed: int = 42,
+        restrict_to_metadata_shards: bool = False,
     ):
         super().__init__()
 
         self.dataset_root = Path(dataset_root)
         self.shuffle = shuffle
         self.shuffle_buffer = shuffle_buffer
-        self.exclude_columns = set(exclude_columns or [])
-        if not 0.0 < fraction <= 1.0:
-            raise ValueError("fraction must be in (0, 1]")
-        self.fraction = fraction
         self.seed = seed
-
-        self.metadata = metadata if metadata is not None else load_metadata(
-            self.dataset_root,
-            exclude_columns=self.exclude_columns,
-        )
+        self.metadata = metadata if metadata is not None else load_metadata(self.dataset_root)
 
         if grid is not None:
             self.precompute_hierarchy_labels(grid, cache_path=hierarchy_cache)
 
-        self.shards = [str(Path(path)) for path in shards] if shards is not None else find_shards(self.dataset_root)
+        self.shards = find_shards(self.dataset_root)
         if not self.shards:
             raise FileNotFoundError(f"No shard_*.tar or shard_*.zip files found in {self.dataset_root / 'images'}")
 
-        # Choose once. Subsequent epochs reshuffle the same panorama IDs.
         if not self.metadata:
-            raise ValueError("Training metadata is empty")
-        sample_count = max(1, int(len(self.metadata) * fraction))
-        self.selected_keys = (
-            set(random.Random(seed).sample(list(self.metadata), sample_count))
-            if fraction < 1.0 else set(self.metadata)
-        )
-        self.num_samples = sample_count
+            raise ValueError("Dataset metadata is empty")
+        self.selected_keys = set(self.metadata)
+        self.num_samples = len(self.metadata)
+        # Mixed external/train galleries may expose the SAME underlying ZIP
+        # through two differently named shard symlinks. Restrict indexing to
+        # the alias named by each metadata row so each panorama is decoded once.
+        # Training remains unchanged unless explicitly enabled by the caller.
+        self._keys_by_shard = None
+        if restrict_to_metadata_shards:
+            by_shard = {}
+            for key in self.selected_keys:
+                source = self.metadata[key].get("image_path", "").split("::", 1)[0]
+                if not source:
+                    raise ValueError("restrict_to_metadata_shards requires image_path metadata")
+                shard_name = Path(source).name
+                by_shard.setdefault(shard_name, set()).add(key)
+            if not set(by_shard).issubset({Path(shard).name for shard in self.shards}):
+                raise ValueError("Metadata references unavailable shard aliases")
+            self._keys_by_shard = by_shard
         self._shard_counts = None
         self._iteration = 0
         # Shared so set_epoch() reaches persistent DataLoader workers.
@@ -133,8 +134,6 @@ class PanoramaDataset(IterableDataset):
         """Exact number of batches for a shard-partitioned IterableDataset."""
         if batch_size <= 0 or num_workers < 0:
             raise ValueError("batch_size must be positive and num_workers non-negative")
-        if self.shuffle and self.seed is None:
-            raise ValueError("steps_per_epoch requires a fixed seed when shuffle is enabled")
         workers = min(num_workers, len(self.shards)) if num_workers > 0 else 1
         shards = self._epoch_shards(epoch)
         counts = self._get_shard_counts()
@@ -168,8 +167,12 @@ class PanoramaDataset(IterableDataset):
 
     def _iter_shard(self, shard_path: str, rng: random.Random | None = None) -> Iterator:
         shuffle_buffer = self.shuffle_buffer if rng is not None else 1
+        allowed = (self._keys_by_shard.get(Path(shard_path).name, set())
+                   if self._keys_by_shard is not None else self.selected_keys)
+        if not allowed:
+            return
         for filename, image in iter_shard_images(
-            shard_path, shuffle_buffer=shuffle_buffer, rng=rng, allowed_keys=self.selected_keys
+            shard_path, shuffle_buffer=shuffle_buffer, rng=rng, allowed_keys=allowed
         ):
             yield self._make_sample(filename, image, shard_path)
 
@@ -182,21 +185,10 @@ class PanoramaDataset(IterableDataset):
             iteration = self._iteration
             self._iteration += 1
 
-        if worker is None:
-            worker_id = 0
-            num_workers = 1
-            base_seed = torch.initial_seed()
-        else:
-            worker_id = worker.id
-            num_workers = worker.num_workers
-            base_seed = worker.seed - worker.id
-
-        if self.seed is not None:
-            base_seed = self.seed
-        base_seed += iteration * 1_000_003
-        shards = self._epoch_shards(iteration) if self.seed is not None else list(self.shards)
-        if self.shuffle and self.seed is None:
-            random.Random(base_seed).shuffle(shards)
+        worker_id = worker.id if worker else 0
+        num_workers = worker.num_workers if worker else 1
+        base_seed = self.seed + iteration * 1_000_003
+        shards = self._epoch_shards(iteration)
 
         shards = shards[worker_id::num_workers]
 
@@ -213,8 +205,6 @@ class PanoramaDataset(IterableDataset):
         prepare_panorama_crops: bool = False,
         model_name: str | None = None,
         descriptions: str | Path | None = None,
-        prompt_indices: list[int] | None = None,
-        description_mode: str = "all",
     ):
         effective_workers = min(num_workers, len(self.shards)) if num_workers > 0 else 0
 
@@ -227,8 +217,6 @@ class PanoramaDataset(IterableDataset):
             collate_fn = TrainingBatchCollator(
                 model_name=model_name,
                 descriptions=descriptions,
-                prompt_indices=prompt_indices,
-                description_mode=description_mode,
             )
         elif prepare_panorama_crops:
             collate_fn = collate_panorama_crops

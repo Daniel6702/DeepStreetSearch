@@ -3,14 +3,5 @@ torch
 transformers
 Pillow
 tqdm
-matplotlib
-vllm
-webdataset
-jupyter
-ipykernel
-country_converter
 pandas
-pycountry
-pycountry-convert
-reverse_geocoder
 -e ./modules/adaptive-geogrid

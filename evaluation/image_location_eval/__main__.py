@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from image_location_eval.metrics import calculate_metrics
+from .metrics import calculate_metrics
 
 
 def parse_args():
@@ -22,14 +22,12 @@ def parse_args():
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--grid", default="outputs/grids/world.aggrid")
     parser.add_argument("--dataset", default=f"{DATASET_PATH}/world", help="Images to evaluate")
-    parser.add_argument("--train-dataset", default=f"{DATASET_PATH}/world", help="Dataset used for training")
-    parser.add_argument("--split", choices=("heldout", "external", "all"), default="heldout",
-                        help="heldout: exclude checkpoint training sample; external: distinct test dataset; all: in-sample diagnostic")
+    parser.add_argument("--train-dataset", required=True, help="Dataset used for training")
     parser.add_argument("--num-images", type=int, default=2000, help="Limit examples after split (0 = all)")
     parser.add_argument("--seed", type=int, default=42, help="Seed for deterministic evaluation subset")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--model", default=SIGLIP_MODEL)
+    parser.set_defaults(model=SIGLIP_MODEL)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--output", required=True, help="Directory for summary.json and predictions.csv")
     args = parser.parse_args()
@@ -38,38 +36,15 @@ def parse_args():
     return args
 
 
-def choose_metadata(args, checkpoint_config):
-    """Reproduce training's exact seeded subset before selecting held-out IDs."""
+def choose_metadata(args):
     from modules.dataset import PanoramaDataset
 
     eval_metadata = PanoramaDataset.load_metadata(args.dataset)
-    if args.split == "heldout":
-        if Path(args.dataset).resolve() != Path(args.train_dataset).resolve():
-            raise ValueError("Use --split external when --dataset differs from --train-dataset")
-        fraction = checkpoint_config.get("dataset_fraction")
-        seed = checkpoint_config.get("seed")
-        if fraction is None or seed is None or not 0 < float(fraction) < 1:
-            print("WARNING: No held-out split is available for this checkpoint. "
-                  "Evaluating training images (in-sample results).")
-            args.split = "all"
-            eligible = list(eval_metadata)
-        else:
-            training_count = max(1, int(len(eval_metadata) * float(fraction)))
-            # PanoramaDataset selects from list(metadata), using random.Random(seed).sample.
-            training_keys = set(random.Random(int(seed)).sample(list(eval_metadata), training_count))
-            eligible = [key for key in eval_metadata if key not in training_keys]
-    elif args.split == "external":
-        if Path(args.dataset).resolve() == Path(args.train_dataset).resolve():
-            raise ValueError("External evaluation requires a distinct --dataset and --train-dataset")
-        # Prevent accidentally evaluating duplicate panoramas from the training dataset.
-        training_ids = set(PanoramaDataset.load_metadata(args.train_dataset))
-        overlap = training_ids.intersection(eval_metadata)
-        if overlap:
-            raise ValueError(f"External test dataset overlaps training dataset by {len(overlap)} panorama IDs")
-        eligible = list(eval_metadata)
-    else:
-        print("WARNING: --split all includes training images. Results are NOT held-out evaluation.")
-        eligible = list(eval_metadata)
+    training_ids = set(PanoramaDataset.load_metadata(args.train_dataset))
+    overlap = training_ids.intersection(eval_metadata)
+    if overlap:
+        raise ValueError(f"Test and training datasets overlap by {len(overlap)} panorama IDs")
+    eligible = list(eval_metadata)
 
     if not eligible:
         raise ValueError("No panoramas remain in the evaluation split")
@@ -90,6 +65,7 @@ def grid_coordinates(grid):
 
 
 def main():
+    args = parse_args()
     import torch
     from tqdm import tqdm
     from transformers import AutoProcessor
@@ -99,9 +75,8 @@ def main():
     from modules.dataset.metadata import HIERARCHY_LABELS, coordinates, precompute_hierarchy_labels
     from modules.dataset.collators import close_prepared_crops
     from modules.dataset.shards import image_key
-    from modules.model import GeoSearchModel, model_architecture_kwargs
+    from modules.model import GeoSearchModel
 
-    args = parse_args()
     checkpoint_path = Path(args.checkpoint)
     digest = hashlib.sha256()
     with checkpoint_path.open("rb") as handle:
@@ -109,22 +84,20 @@ def main():
             digest.update(block)
     checkpoint_hash = digest.hexdigest()[:12]
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-    config = checkpoint.get("run_config") or {}
-    metadata, eligible_count = choose_metadata(args, config)
-    print(f"Evaluating {len(metadata):,} of {eligible_count:,} {args.split} panoramas")
+    metadata, eligible_count = choose_metadata(args)
+    print(f"Evaluating {len(metadata):,} of {eligible_count:,} held-out panoramas")
 
     grid = load_grid(args.grid)
     precompute_hierarchy_labels(metadata, grid)  # Only test metadata; never rewrite training label cache.
     hierarchy = grid.hierarchy_table().to_numpy(dtype=np.int64, copy=True)
     centers = grid_coordinates(grid)
-    dataset = PanoramaDataset(args.dataset, metadata=metadata, shuffle=False, fraction=1.0)
+    dataset = PanoramaDataset(args.dataset, metadata=metadata, shuffle=False)
     dataset.selected_keys = set(metadata)
     loader = dataset.loader(batch_size=args.batch_size, num_workers=args.workers,
                             prepare_panorama_crops=True)
 
     model = GeoSearchModel(
         grid, model_name=args.model,
-        **model_architecture_kwargs(config),
     ).to(args.device).eval()
     model.load_state_dict(checkpoint["model"])
     del checkpoint
@@ -166,11 +139,11 @@ def main():
     metrics, distances = calculate_metrics(actual_coordinates, actual_paths, top_classes, hierarchy, centers)
     summary = {
         "checkpoint": str(checkpoint_path), "checkpoint_sha256_12": checkpoint_hash,
-        "grid": args.grid, "dataset": args.dataset, "split": args.split,
+        "grid": args.grid, "dataset": args.dataset, "split": "external",
         "seed": args.seed, "eligible_count": eligible_count,
         "selected_count": len(metadata), "skipped_outside_grid": outside,
-        "geo_head": config.get("geo_head", "linear"),
-        "geo_pooling": config.get("geo_pooling", "mean"),
+        "geo_head": "mlp",
+        "geo_pooling": "mean",
         **metrics,
     }
     output = Path(args.output)

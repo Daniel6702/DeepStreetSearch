@@ -1,106 +1,67 @@
 # DeepStreetSearch
 
-DeepStreetSearch trains a shared SigLIP image/text representation for geographic retrieval while also teaching the visual encoder geographic discrimination with an adaptive hierarchical grid.
+Final model for joint text-to-location retrieval and image geolocation. Six SigLIP2 crop embeddings are retained alongside three learned semantic tokens. A mean-pooled geographic MLP predicts hierarchical grid cells. The text encoder is frozen; geographic gradients entering the vision encoder are scaled by 0.1. Training uses crop contrastive, semantic-token contrastive and hierarchical geographic losses. Sibling crops are ignored as contrastive negatives and one of four descriptions is sampled per crop.
 
-## Training objective
+## Setup
 
-Each panorama is split into the configured views. Their SigLIP visual features are averaged into one panorama representation.
-
-Training uses two losses:
-
-- **Contrastive loss:** SigLIP's pairwise sigmoid loss between each image crop and its descriptions. By default, all four descriptions of each crop are positive pairs for that crop; other crops are negatives. Alternatively, randomly sample one of the available descriptions for each crop per batch.
-- **Geographic loss:** the same fine-to-coarse hierarchical loss used by DeepGeoGuesser. Fine-cell probabilities are aggregated through the adaptive grid hierarchy and supervised at every level.
-
-The default total loss is:
-
-```text
-loss = geographic_loss + contrastive_loss
+```bash
+git submodule update --init modules/adaptive-geogrid
+pip install -r requirements.txt
 ```
 
-Both terms can be reweighted from the command line.
+The VLM relevance evaluation additionally requires `pip install -r requirements-eval.txt` in a compatible CUDA environment. All commands are run from the repository root.
 
-## Dataset layout
+The preprocessed data and grid are external prerequisites (not distributed in this source archive):
 
 ```text
 datasets/world/
-├── metadata.csv
-├── images/
-│   ├── shard_00000.tar
-│   └── ...
-└── descriptions/
-    ├── shard_00000.tar.sqlite
-    └── ...
+  metadata.csv
+  images/shard_*.tar (or .zip)
+  descriptions/shard_*.tar.sqlite (or matching .zip.sqlite)
+outputs/grids/world.aggrid
 ```
 
-The description filenames match the per-shard databases produced by `tools/description_worker.py`.
+Use the prepared training split as `--dataset` and a separate held-out split for evaluation. Dataset downloading, caption generation, grid construction and split generation are no longer part of this repository.
 
-## Build the grid
+## Training
 
 ```bash
-python tools/build_grid.py \
-    --dataset datasets/world \
-    --boundary outputs/grids/ne_10m_land.geojson \
-    --output outputs/grids/world.aggrid
+python train.py --dataset datasets/train --grid outputs/grids/world.aggrid \
+    --checkpoint checkpoints/deepstreetsearch.pt
 ```
 
-## Train
+Defaults: batch size 4, 10 epochs, seed 42, backbone LR 3e-6 and head/fusion LR 1e-4, cosine decay with 2% warmup and gradient clipping at 1.0. All three losses must be enabled. Loss weights default to geographic 1, crop 2 and semantic 1; the report does not specify their exact full-run values, so set the three weight arguments to the original values if reproducing that run. Resume accepts checkpoints produced by this cleaned training script with identical settings. Existing final-model weights can be loaded for inference if the state dictionary matches the fixed architecture.
+
+## Text-to-location
+
+Build a nine-vector index (resumable chunks):
 
 ```bash
-python train.py \
-    --dataset datasets/world \
-    --grid outputs/grids/world.aggrid \
-    --batch-size 4 \
-    --workers 4
+python -m evaluation.text_location_eval index --dataset datasets/test \
+    --checkpoint checkpoints/deepstreetsearch.pt --num-images 20000 \
+    --output outputs/reference.pt
 ```
 
-Description training modes:
+```python
+from modules.inference import GeoSearchInference
+from config import SIGLIP_MODEL
 
-```bash
-# Default: all four descriptions per crop are positive pairs.
-python train.py --description-mode all
-
-# Random: one of the four descriptions is selected independently per crop and batch.
-python train.py --description-mode random
+search = GeoSearchInference(
+    checkpoint="checkpoints/deepstreetsearch.pt",
+    index="outputs/reference.pt",
+    grid="outputs/grids/world.aggrid",
+    model_name=SIGLIP_MODEL,
+)
+print(search.retrieve("coastal village with colorful houses", top_k=10))
+print(search.predict_image_location("photo.jpg", top_k=5))
 ```
 
-Both modes accept `--prompts` to limit the eligible descriptions (e.g., `--prompts 1 3` uses both as positives in `all` mode, or samples one of those two in `random` mode). In `random` mode, descriptions are resampled when each batch is collated, including across epochs. Image crops and geographic supervision are unchanged.
+Weighted Max is the default ranking strategy. Mean and Max remain available only as final-report comparison strategies; the default semantic-token contribution is 0.3 (the report does not specify the original alpha). For image geolocation set `panorama=True` only for full dataset-format panoramas.
 
+## Evaluation
 
-Training on a reproducible 5% subset with cosine LR decay, linear warmup, and gradient clipping:
+- [Text-to-location relevance and paired recall](evaluation/text_location_eval/README.md)
+- [Geographic accuracy](evaluation/image_location_eval/README.md)
+- Image-to-text recall: `python -m evaluation.image_text_eval --checkpoint checkpoints/deepstreetsearch.pt --descriptions results/descriptions.jsonl`. Each JSONL row must contain `id`, `image_path` and `description` for a pre-described external photograph.
 
-```bash
-python train.py \
-    --dataset datasets/world \
-    --grid outputs/grids/world.aggrid \
-    --dataset-fraction 0.05 \
-    --seed 42 \
-    --epochs 10 \
-    --batch-size 4 \
-    --description-mode random \
-    --lr-scheduler cosine \
-    --warmup-ratio 0.02 \
-    --max-grad-norm 1.0
-```
-
-`--dataset-fraction` selects the same panorama IDs once using `--seed` (minimum one panorama), then shuffles the selected images differently each epoch. The sampler skips decoding unselected images; it still scans archive headers. Fractions are measured by panorama, not crop. Batch/optimizer-step counts account for partial batches from separate DataLoader workers, so the LR schedule spans the actual total optimizer updates. The default `--dataset-fraction 1.0` uses every panorama.
-
-The default LR policy is cosine decay with 2% linear warmup; clipping limits the global gradient norm to `1.0`. All are independent controls: `--lr-scheduler none` selects a constant post-warmup LR, `--warmup-ratio 0` disables warmup, and `--max-grad-norm 0` disables clipping. The scheduler is updated **after** each optimizer step, and checkpoints save its state and the run settings. To resume, supply `--resume` with the same dataset-fraction, seed, epochs, worker count, batch size, and LR-related settings. Old checkpoints without scheduler state can only be resumed with `--lr-scheduler none --warmup-ratio 0`.
-
-Useful options:
-
-```text
---description-mode all|random
---dataset-fraction 1.0
---seed 42
---lr-scheduler cosine|none
---warmup-ratio 0.02
---max-grad-norm 1.0
---prompts 1 2 3 4
---hierarchy-weights 1 1 1 1 1 1
---geo-loss-weight 1.0
---contrastive-loss-weight 1.0
---freeze-backbone
---resume checkpoints/deepstreetsearch.pt
-```
-
-The default retrieval backbone is `google/siglip2-base-patch16-512`.
+External baselines, development ablations and visualization scripts are intentionally excluded.
