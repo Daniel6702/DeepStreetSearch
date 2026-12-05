@@ -98,8 +98,16 @@ def load_captions(selected, metadata, descriptions: Path, prompt_indices, seed: 
         for record in selected:
             panoid = metadata[record["image_id"]].get("panoid") or record["image_id"]
             crop = rng.randrange(NUM_VIEWS)
-            database = (descriptions if descriptions.is_file()
-                        else descriptions / (Path(record["shard"]).name + ".sqlite"))
+            if descriptions.is_file():
+                database = descriptions
+            else:
+                shard = Path(record["shard"])
+                database = descriptions / (shard.name + ".sqlite")
+                if not database.is_file():
+                    # Mixed galleries rename shard symlinks (shard_test_*.zip or
+                    # shard_train_*.zip), but description databases retain the
+                    # original archive name (shard_*.zip.sqlite).
+                    database = descriptions / (shard.resolve().name + ".sqlite")
             if not database.is_file():
                 missing += 1
                 continue

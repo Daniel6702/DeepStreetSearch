@@ -75,7 +75,15 @@ def index_gallery(args) -> None:
     import torch
     from tqdm import tqdm
 
-    from modules.dataset.shards import image_key, iter_shard_images
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    shards_path = Path(__file__).resolve().parents[2] / "modules/dataset/shards.py"
+    spec = spec_from_file_location("lavpr_shards", shards_path)
+    shards = module_from_spec(spec)
+    spec.loader.exec_module(shards)
+
+    image_key = shards.image_key
+    iter_shard_images = shards.iter_shard_images
     from modules.inference import load_reference_index, select_gallery_indices
     from modules.panorama import split_panorama
     from .model import encode_images, load_model

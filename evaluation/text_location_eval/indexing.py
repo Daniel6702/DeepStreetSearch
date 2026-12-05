@@ -126,8 +126,12 @@ def build_index(args) -> None:
     del metadata, selected
 
     if remaining:
+        # Respect metadata shard aliases when available. Legacy panoid-only
+        # datasets lack image_path and keep the original indexing behavior.
+        has_shard_paths = all(row.get("image_path") for row in remaining.values())
         dataset = PanoramaDataset(args.dataset, metadata=remaining, fraction=1.0,
-                                  seed=args.seed, shuffle=False)
+                                  seed=args.seed, shuffle=False,
+                                  restrict_to_metadata_shards=has_shard_paths)
         # With fraction=1, PanoramaDataset normally reads every image in each
         # shard. Restrict decoding to unfinished keys, including on the first
         # run when our metadata is already the selected subset.

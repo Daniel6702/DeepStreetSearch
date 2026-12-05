@@ -10,7 +10,7 @@
 set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../..}"
-source .venv/bin/activate
+source external/LaVPR/.venv/bin/activate
 
 # Pass the SAME source index, gallery size, and seed used for DeepStreetSearch.
 REFERENCE_INDEX="${1:-outputs/indexes/base_index.pt}"
@@ -41,6 +41,8 @@ python -m external_eval.lavpr retrieve \
   --top-k 10 \
   --controls 5 \
   --output "$RUN_DIR/retrieval.json"
+
+source .venv/bin/activate
 
 # Exactly the existing independent Qwen judging and metric calculation.
 RETRIEVAL_HASH="$(sha256sum "$RUN_DIR/retrieval.json" | cut -c1-12)"

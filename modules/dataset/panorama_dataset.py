@@ -31,6 +31,7 @@ class PanoramaDataset(IterableDataset):
         hierarchy_cache: str | Path | None = None,
         fraction: float = 1.0,
         seed: int | None = None,
+        restrict_to_metadata_shards: bool = False,
     ):
         super().__init__()
 
@@ -64,6 +65,22 @@ class PanoramaDataset(IterableDataset):
             if fraction < 1.0 else set(self.metadata)
         )
         self.num_samples = sample_count
+        # Mixed external/train galleries may expose the SAME underlying ZIP
+        # through two differently named shard symlinks. Restrict indexing to
+        # the alias named by each metadata row so each panorama is decoded once.
+        # Training remains unchanged unless explicitly enabled by the caller.
+        self._keys_by_shard = None
+        if restrict_to_metadata_shards:
+            by_shard = {}
+            for key in self.selected_keys:
+                source = self.metadata[key].get("image_path", "").split("::", 1)[0]
+                if not source:
+                    raise ValueError("restrict_to_metadata_shards requires image_path metadata")
+                shard_name = Path(source).name
+                by_shard.setdefault(shard_name, set()).add(key)
+            if not set(by_shard).issubset({Path(shard).name for shard in self.shards}):
+                raise ValueError("Metadata references unavailable shard aliases")
+            self._keys_by_shard = by_shard
         self._shard_counts = None
         self._iteration = 0
         # Shared so set_epoch() reaches persistent DataLoader workers.
@@ -168,8 +185,12 @@ class PanoramaDataset(IterableDataset):
 
     def _iter_shard(self, shard_path: str, rng: random.Random | None = None) -> Iterator:
         shuffle_buffer = self.shuffle_buffer if rng is not None else 1
+        allowed = (self._keys_by_shard.get(Path(shard_path).name, set())
+                   if self._keys_by_shard is not None else self.selected_keys)
+        if not allowed:
+            return
         for filename, image in iter_shard_images(
-            shard_path, shuffle_buffer=shuffle_buffer, rng=rng, allowed_keys=self.selected_keys
+            shard_path, shuffle_buffer=shuffle_buffer, rng=rng, allowed_keys=allowed
         ):
             yield self._make_sample(filename, image, shard_path)
 

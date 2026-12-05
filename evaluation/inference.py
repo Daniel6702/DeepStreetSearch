@@ -11,19 +11,17 @@ from modules.panorama import split_panorama
 
 def load_model(checkpoint, grid_path, model_name, device):
     """Load the GeoSearchModel (optionally with trained weights) and its processor."""
+    from modules.model import GeoSearchModel, model_architecture_kwargs
+
     grid = load_grid(grid_path)
 
-    model = GeoSearchModel(grid, model_name=model_name)
-
     if checkpoint:
-        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
-        # The geo head is not used for embeddings, and its layout differs
-        # between model versions, so it is skipped.
-        weights = {k: v for k, v in state["model"].items() if not k.startswith("geo_head.")}
-        missing, unexpected = model.load_state_dict(weights, strict=False)
-        missing = [k for k in missing if not k.startswith("geo_head.")]
-        if missing or unexpected:
-            raise RuntimeError(f"Checkpoint mismatch. Missing: {missing}, unexpected: {unexpected}")
+        data = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        kwargs = model_architecture_kwargs(data.get("run_config") or {})
+        model = GeoSearchModel(grid, model_name=model_name, **kwargs)
+        model.load_state_dict(data["model"])
+    else:
+        model = GeoSearchModel(grid, model_name=model_name)
 
     model = model.to(device).eval()
     processor = AutoProcessor.from_pretrained(model_name)

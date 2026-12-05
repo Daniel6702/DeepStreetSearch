@@ -41,6 +41,8 @@ def parse_args():
     parser.add_argument("--checkpoint-per-epoch", action="store_true",
                         help="Keep one checkpoint per epoch: NAME.epoch-01.pt, NAME.epoch-02.pt, ...")
     parser.add_argument("--resume", default=None)
+    parser.add_argument("--extend-training", action="store_true",
+                        help="Allow a completed checkpoint to extend to more total epochs; rebase cosine schedule")
     parser.add_argument("--freeze-backbone", action="store_true")
     parser.add_argument("--freeze-text-encoder", action="store_true",
                         help="Freeze only SigLIP2's text tower; train image tower and geographic head")
@@ -235,8 +237,17 @@ def main():
 
     start_epoch = 0
     if args.resume is not None:
-        checkpoint = torch.load(args.resume, map_location=trainer.device)
+        checkpoint = torch.load(args.resume, map_location="cpu")
+        extending_epochs = False
         if checkpoint.get("run_config") is not None:
+            saved_config = checkpoint["run_config"]
+            saved_epochs = saved_config.get("epochs")
+            extending_epochs = (
+                args.extend_training
+                and isinstance(saved_epochs, int)
+                and args.epochs > saved_epochs
+                and checkpoint["epoch"] + 1 == saved_epochs
+            )
             legacy_defaults = {
                 "revised_contrastive_positives": False,
                 "geo_head": "linear",
@@ -259,6 +270,7 @@ def main():
             changed = [
                 key for key, value in run_config.items()
                 if key not in optional_legacy_keys or key in checkpoint["run_config"]
+                if (key != "epochs" or not extending_epochs)
                 if checkpoint["run_config"].get(key, legacy_defaults.get(key)) != value
             ]
             if changed:
@@ -287,6 +299,19 @@ def main():
             scheduler.load_state_dict(checkpoint["scheduler"])
             if scheduler.last_epoch != trainer.global_step:
                 raise ValueError("Checkpoint learning-rate scheduler position does not match optimizer steps")
+            if extending_epochs:
+                # The previous cosine decay already reached zero at the last
+                # epoch. Keep optimizer moments and scheduler step counter,
+                # but rebase LR to the longer total-epoch cosine schedule.
+                # The newly constructed LambdaLR uses args.epochs, while the
+                # saved state contains only counters/base LRs (not its lambda).
+                lrs = [base * fn(scheduler.last_epoch)
+                       for base, fn in zip(scheduler.base_lrs, scheduler.lr_lambdas)]
+                for group, lr in zip(optimizer.param_groups, lrs):
+                    group["lr"] = lr
+                scheduler._last_lr = lrs
+                print(f"Extended schedule: {checkpoint['run_config']['epochs']} -> {args.epochs} epochs; "
+                      f"rebased LR at step {trainer.global_step}: {lrs}")
         elif args.lr_scheduler != "none" or args.warmup_ratio != 0:
             raise ValueError("Checkpoint is missing the learning-rate scheduler state")
         else:
@@ -297,7 +322,7 @@ def main():
         if checkpoint.get("torch_rng_state") is not None:
             torch.set_rng_state(checkpoint["torch_rng_state"].cpu())
         if torch.cuda.is_available() and checkpoint.get("cuda_rng_states") is not None:
-            torch.cuda.set_rng_state_all(checkpoint["cuda_rng_states"])
+            torch.cuda.set_rng_state_all([state.cpu().to(torch.uint8) for state in checkpoint["cuda_rng_states"]])
         if checkpoint.get("python_rng_state") is not None:
             random.setstate(checkpoint["python_rng_state"])
         dataset.set_epoch(start_epoch)

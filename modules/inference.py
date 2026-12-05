@@ -217,8 +217,24 @@ class GeoSearchInference:
         """Return the top-K georeferenced matches for one free-form query."""
         return self.retrieve_many([query], top_k=top_k)[0]["matches"]
 
-    def retrieve_many(self, queries: list[str], top_k: int = 10) -> list[dict]:
-        """Retrieve batches of queries; include tokenizer truncation metadata."""
+    def score_locations(self, query: str, top_k: int = 10) -> dict:
+        """Score every selected panorama and return scores, coordinates, and top-K.
+
+        `scores` is a float32 NumPy array and `coordinates` is a [N, 2]
+        array of (longitude, latitude). Both follow selected-gallery order,
+        not rank order. This uses the identical scoring pass as `retrieve`.
+        `gallery_size=None` at construction scores every panorama in the index.
+        """
+        return self.retrieve_many([query], top_k=top_k, include_all_scores=True)[0]
+
+    def retrieve_many(self, queries: list[str], top_k: int = 10,
+                      include_all_scores: bool = False) -> list[dict]:
+        """Retrieve batches of queries; optionally include all gallery scores.
+
+        When enabled, `scores` is a query-aligned NumPy array, with columns
+        corresponding to (longitude, latitude) rows in `coordinates`. Avoid
+        this option for large batches when only top-K results are needed.
+        """
         import torch.nn.functional as F
 
         if top_k < 1 or top_k > self.gallery_count:
@@ -246,6 +262,7 @@ class GeoSearchInference:
                 parts.append(self.model.encode_text(inputs).float())
             text_features = F.normalize(torch.cat(parts, dim=0), dim=-1)
 
+            all_score_chunks = [] if include_all_scores else None
             best_scores = torch.full((len(queries), top_k), -float("inf"), device=self.device)
             best_ids = torch.full((len(queries), top_k), -1, dtype=torch.long,
                                   device=self.device)
@@ -272,11 +289,25 @@ class GeoSearchInference:
                     scores = (original_scores if self.context_mix == 0 else
                               self.context_mix * scores + (1 - self.context_mix) * original_scores)
 
+                if include_all_scores:
+                    if not torch.isfinite(scores).all():
+                        raise ValueError("Non-finite text similarity scores; check model and index")
+                    all_score_chunks.append(scores.detach().float().cpu())
+
                 ids = ids.unsqueeze(0).expand(len(queries), -1)
                 merged_scores = torch.cat((best_scores, scores), dim=1)
                 merged_ids = torch.cat((best_ids, ids), dim=1)
                 best_scores, positions = merged_scores.topk(top_k, dim=1)
                 best_ids = merged_ids.gather(1, positions)
+
+        if include_all_scores:
+            import numpy as np
+
+            score_matrix = torch.cat(all_score_chunks, dim=1).numpy()
+            coordinates = np.asarray([
+                (self.records[row]["longitude"], self.records[row]["latitude"])
+                for row in self.gallery_indices
+            ], dtype=np.float64)
 
         results = []
         for qidx, query in enumerate(queries):
@@ -285,9 +316,13 @@ class GeoSearchInference:
                 for rank, (score, item) in enumerate(
                     zip(best_scores[qidx].tolist(), best_ids[qidx].tolist()), 1)
             ]
-            results.append({"query": query, "matches": matches,
-                            "truncated": lengths[qidx] > self.text_limit,
-                            "token_length": lengths[qidx]})
+            result = {"query": query, "matches": matches,
+                      "truncated": lengths[qidx] > self.text_limit,
+                      "token_length": lengths[qidx]}
+            if include_all_scores:
+                result["scores"] = score_matrix[qidx]
+                result["coordinates"] = coordinates
+            results.append(result)
         return results
 
     def _encode_query_image(self, image, panorama: bool = False):
